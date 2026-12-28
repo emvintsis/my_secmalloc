@@ -5,7 +5,7 @@
 *.o
 *.so
 *.a
-test/test
+**/test/test
 /malloc_observer
 /parcours/etape-00-outils/gdb/chercheur
 /parcours/etape-02-observer/cible
