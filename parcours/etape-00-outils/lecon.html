@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Étape 0 : les outils</title>
+<style>
+@page { size: A4; margin: 17mm 16mm; }
+body { font: 10pt/1.5 "Noto Sans", sans-serif; color: #1c2226; margin: 0; }
+h1 { font-size: 20pt; line-height: 1.2; margin: 0 0 4px; }
+h2 { font-size: 13.5pt; color: #0b6b5b; margin: 24px 0 8px; }
+h3 { font-size: 11pt; margin: 18px 0 6px; }
+h1, h2, h3 { break-after: avoid; }
+p, ul, ol { margin: 8px 0; orphans: 3; widows: 3; }
+.info { color: #5d676d; margin-top: 0; }
+code, pre { font-family: "Noto Sans Mono", monospace; font-size: 8.5pt; }
+code { background: #edf1f1; border-radius: 3px; padding: 1px 4px; white-space: nowrap; }
+pre { background: #f4f6f7; border: 1px solid #d5dbdd; border-radius: 4px; padding: 9px 11px; line-height: 1.5; margin: 8px 0; tab-size: 8; break-inside: avoid; }
+pre i { font-style: normal; color: #0b6b5b; }
+table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+th, td { border: 1px solid #cfd6d8; padding: 5px 8px; text-align: left; vertical-align: top; }
+th { background: #edf1f1; }
+table, tr, .cadre { break-inside: avoid; }
+.cadre { border: 1.3px solid #0b6b5b; border-radius: 5px; padding: 8px 11px; margin: 10px 0; }
+.cadre p { margin: 5px 0; }
+.intro { break-after: avoid; }
+</style>
+</head>
+<body>
+<h1>Étape 0 : les outils</h1>
+<p class="info">Environ 3 h. Dossier de travail : <code>secmalloc/parcours/etape-00-outils/</code></p>
+<p>À la fin, tu sauras compiler avec un Makefile, prouver qu'une fonction marche avec Criterion, et trouver la cause d'un plantage avec <code>gdb</code>. Ces trois outils servent à toutes les étapes suivantes.</p>
+
+<h2>1. Makefile (1 h)</h2>
+<p class="intro">Un Makefile est une liste de <b>règles</b>. Une règle s'écrit toujours ainsi :</p>
+<pre>cible: dépendances
+	commande</pre>
+<ul>
+<li><b>cible</b> : ce que tu veux fabriquer ;</li>
+<li><b>dépendances</b> : ce qu'il faut avoir avant ;</li>
+<li><b>commande</b> : ce que tu taperais dans le terminal pour la fabriquer.</li>
+</ul>
+<p>Quand tu tapes <code>make cible</code>, make fabrique d'abord les dépendances, puis lance la commande. Si la cible est déjà plus récente que ses dépendances, il ne refait rien.</p>
+<div class="cadre"><b>Piège classique.</b> La ligne de commande commence par une <b>tabulation</b>, pas par des espaces. Sinon : <code>missing separator</code>.</div>
+
+<h3>Ce que tu vas construire</h3>
+<p class="intro">Chaque flèche se lit « a besoin de » :</p>
+<pre>make static  →  liboutils.a  →  src/outils.o  →  src/outils.c
+
+make test    →  test/test    →  src/outils.o  →  src/outils.c
+                             →  test/test.o   →  test/test.c</pre>
+<p><b>Les <code>.o</code> sont gratuits</b> : make sait déjà fabriquer un <code>.o</code> à partir du <code>.c</code> de même nom, avec <code>$(CC)</code> et <code>$(CFLAGS)</code>. Tu n'écris que les règles des deux premières colonnes.</p>
+<p><code>liboutils.a</code> est une <b>bibliothèque statique</b> : une archive qui regroupe des fichiers <code>.o</code>. On la crée avec la commande <code>ar rcs</code>.</p>
+
+<h3>Un exemple complet, sur un autre projet</h3>
+<p class="intro">Ce projet contient <code>chat.c</code>, <code>chat.h</code> et <code>main.c</code>. Son Makefile utilise tout ce dont tu as besoin :</p>
+<pre>CC = gcc
+CFLAGS = -Wall
+<i># (A) += ajoute une option à la variable</i>
+CFLAGS += -O2
+
+<i># (B) "make lib" est un raccourci : il demande libchat.a</i>
+lib: libchat.a
+
+<i># ... et voici comment fabriquer libchat.a</i>
+libchat.a: chat.o
+	ar rcs $@ $^
+
+<i># (C) "make run" demande prog, puis le lance</i>
+run: prog
+	./prog
+
+<i># ... et voici comment fabriquer prog</i>
+prog: chat.o main.o
+	$(CC) $^ -o $@ -lm
+
+<i># (D) pas de commande : ces .o dépendent aussi de chat.h</i>
+chat.o main.o: chat.h
+
+<i># (E) une action : aucune dépendance, juste une commande</i>
+clean:
+	$(RM) chat.o main.o prog libchat.a
+
+<i># (F) ces cibles sont des actions, pas des fichiers</i>
+.PHONY: lib run clean</pre>
+
+<table>
+<tr><th style="width:21%">Écriture</th><th>Signification</th><th>Dans la règle de <code>prog</code></th></tr>
+<tr><td><code>$(NOM)</code></td><td>Valeur de la variable <code>NOM</code></td><td><code>$(CC)</code> vaut <code>gcc</code></td></tr>
+<tr><td><code>$@</code></td><td>La cible (à gauche du <code>:</code>)</td><td><code>prog</code></td></tr>
+<tr><td><code>$^</code></td><td>Toutes les dépendances (à droite)</td><td><code>chat.o main.o</code></td></tr>
+<tr><td><code>$&lt;</code></td><td>La première dépendance</td><td><code>chat.o</code></td></tr>
+<tr><td><code>$(RM)</code></td><td>Variable déjà définie par make</td><td><code>rm -f</code></td></tr>
+</table>
+<p>La commande de <code>prog</code> devient donc : <code>gcc chat.o main.o -o prog -lm</code>.</p>
+
+<h3 style="break-before: page; margin-top: 0">Les 6 TODO, un par un</h3>
+<table>
+<tr><th style="width:9%">TODO</th><th>Ce que tu dois écrire</th><th style="width:13%">Modèle</th></tr>
+<tr><td>1</td><td>Une ligne qui ajoute <code>-g</code> à <code>CFLAGS</code>. Cette option garde les noms et les numéros de ligne pour <code>gdb</code>.</td><td>A</td></tr>
+<tr><td>2</td><td><b>Deux règles.</b> Le raccourci <code>static</code>, qui demande <code>$(SLIB)</code>. Puis la fabrication de <code>$(SLIB)</code> à partir de <code>$(OBJS)</code>.</td><td>B</td></tr>
+<tr><td>3</td><td><b>Deux règles.</b> Le raccourci <code>test</code>, qui demande <code>test/test</code> puis le lance. Puis la fabrication de <code>test/test</code> à partir de <code>$(OBJS)</code> et <code>test/test.o</code>, avec <code>-lcriterion</code> <b>à la fin</b>.</td><td>C</td></tr>
+<tr><td>4</td><td>Une ligne sans commande : <code>$(OBJS)</code> et <code>test/test.o</code> dépendent aussi de <code>include/outils.h</code>.</td><td>D</td></tr>
+<tr><td>5</td><td>La règle <code>clean</code>, qui supprime les <code>.o</code> de <code>src/</code> et de <code>test/</code>, <code>test/test</code> et <code>$(SLIB)</code>.</td><td>E</td></tr>
+<tr><td>6</td><td>Une ligne <code>.PHONY</code> avec tes trois actions : <code>static</code>, <code>test</code> et <code>clean</code>.</td><td>F</td></tr>
+</table>
+<p><b>Pourquoi le TODO 4 ?</b> make ne lit pas les <code>#include</code>. Sans cette ligne, tu modifies <code>outils.h</code> et make croit que tout est à jour.</p>
+<p><b>Pourquoi le TODO 6 ?</b> make prend chaque cible pour un fichier. Or ton projet contient un dossier <code>test</code> : make peut le trouver, le croire à jour, et ne rien lancer. <code>.PHONY</code> lui dit de ne pas chercher de fichier.</p>
+<p><b>Les options déjà présentes :</b> <code>-Wall -Wextra -Werror</code> active les avertissements et les traite comme des erreurs ; <code>-I./include</code> indique où chercher les <code>.h</code>.</p>
+
+<div class="cadre">
+<p><b>Exercice 1.</b> Complète le <code>Makefile</code> dans cet ordre, en contrôlant à chaque fois :</p>
+<p>a) TODO 1 et 2, puis <code>make static</code> : une ligne <code>gcc</code>, puis une ligne <code>ar</code>. Relance : rien ne doit être recompilé.</p>
+<p>b) TODO 3 et 6, puis <code>make test</code> : la compilation réussit et les tests se lancent. Ils échouent, et make finit par une erreur : c'est normal, <code>align16</code> n'est pas encore écrite.</p>
+<p>c) TODO 4, puis <code>touch include/outils.h</code> et <code>make static</code> : <code>gcc</code> se relance.</p>
+<p>d) TODO 5, puis <code>make clean</code> : les <code>.o</code>, <code>test/test</code> et <code>liboutils.a</code> ont disparu.</p>
+</div>
+
+<h2>2. Criterion (1 h)</h2>
+<p>Un test a un nom de suite, un nom de test et des vérifications. Criterion fournit lui-même le <code>main</code> et lance chaque test dans un processus séparé : un test qui plante n'arrête pas les autres.</p>
+<pre>#include &lt;criterion/criterion.h&gt;
+
+Test(maximum, renvoie_le_plus_grand)
+{
+    cr_assert_eq(maximum(2, 5), 5);
+}</pre>
+<table>
+<tr><th style="width:50%">Vérification</th><th>Réussit si…</th></tr>
+<tr><td><code>cr_assert(cond)</code></td><td>la condition est vraie</td></tr>
+<tr><td><code>cr_assert_not(cond)</code></td><td>la condition est fausse</td></tr>
+<tr><td><code>cr_assert_eq(a, b)</code></td><td>a et b sont égaux</td></tr>
+<tr><td><code>cr_assert_null(p)</code></td><td>p est <code>NULL</code></td></tr>
+</table>
+<p><code>cr_assert…</code> arrête le test au premier échec. <code>cr_expect…</code> note l'échec et continue.</p>
+
+<h3>Le cycle TDD</h3>
+<ol>
+<li><b>Rouge</b> : écris le test, il échoue.</li>
+<li><b>Vert</b> : écris le code le plus simple qui le fait passer.</li>
+<li><b>Propre</b> : améliore le code, le test reste vert.</li>
+</ol>
+<p>Voir le test échouer compte : un test qui n'échoue jamais ne prouve rien.</p>
+
+<h3>Tester une adresse</h3>
+<p>Pour calculer avec une adresse, convertis-la en entier avec <code>uintptr_t</code> (<code>&lt;stdint.h&gt;</code>). Dans un test, tu peux aussi fabriquer une adresse, tant que tu ne la déréférences pas :</p>
+<pre>const void *p = (const void *) (uintptr_t) 4096;</pre>
+<div class="cadre"><b>Exercice 2.</b><br>
+a) Les tests de <code>align16</code> sont fournis : fais-les passer. Ta version du test de positionnement convient. Essaie ensuite une version <b>sans boucle</b>.<br>
+b) Pour <code>est_aligne16</code>, écris <b>d'abord</b> les tests, vois-les échouer, puis écris la fonction. Choisis des adresses qui piégeraient une fonction fausse, par exemple une qui contrôlerait l'alignement sur 8.</div>
+
+<h2>3. gdb (1 h)</h2>
+<p><code>gdb</code> lance ton programme, s'arrête là où il plante, et te laisse inspecter la mémoire.</p>
+<pre>gcc -g gdb/chercheur.c -o gdb/chercheur
+gdb gdb/chercheur</pre>
+<table>
+<tr><th style="width:26%">Commande</th><th>Effet</th></tr>
+<tr><td><code>run</code></td><td>Lance le programme</td></tr>
+<tr><td><code>bt</code></td><td>Pile d'appels : qui a appelé qui</td></tr>
+<tr><td><code>print i</code></td><td>Affiche une variable</td></tr>
+<tr><td><code>break chercher</code></td><td>S'arrête à l'entrée de la fonction</td></tr>
+<tr><td><code>next</code> / <code>step</code></td><td>Ligne suivante, sans / avec entrée dans les fonctions</td></tr>
+<tr><td><code>continue</code></td><td>Repart jusqu'au prochain arrêt</td></tr>
+<tr><td><code>x/4gx g_meta</code></td><td>Affiche 4 mots de 8 octets en hexadécimal</td></tr>
+<tr><td><code>quit</code></td><td>Quitte</td></tr>
+</table>
+
+<h3>Rappel : <code>.</code> ou <code>-&gt;</code> ?</h3>
+<p><code>.</code> s'utilise sur une structure, <code>-&gt;</code> sur un pointeur vers une structure. Avec <code>desc_t *g_meta</code>, <code>g_meta[i]</code> <b>est</b> une structure : on écrit <code>g_meta[i].ptr</code>. Avec <code>desc_t *d = &amp;g_meta[i]</code>, on écrit <code>d-&gt;ptr</code>.</p>
+<div class="cadre"><b>Exercice 3.</b> <code>gdb/chercheur.c</code> plante. Avant de le corriger, réponds avec <code>gdb</code> :<br>
+a) Quelle fonction et quelle ligne plantent ?<br>
+b) Combien vaut <code>i</code> ? Et <code>g_count</code> ?<br>
+c) Pourquoi le programme ne plante-t-il pas dès que <code>i</code> sort du tableau ? (On y revient à l'étape 1.)<br>
+Corrige ensuite <code>chercher</code> pour que le programme affiche « pointeur inconnu ».</div>
+
+<h2>4. Vérifier l'étape</h2>
+<pre>./verifier.sh</pre>
+<p>Le script travaille sur une copie de tes fichiers. Quand tout est OK, reviens dans Claude Code avec tes réponses aux questions a, b et c : je relis ton code, puis on passe à l'étape 1.</p>
+</body>
+</html>

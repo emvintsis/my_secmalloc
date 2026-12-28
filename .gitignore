@@ -1,0 +1,15 @@
+# Sujet original
+/sujet-my_secmalloc.pdf
+
+# Fichiers compilés
+*.o
+*.so
+*.a
+test/test
+/malloc_observer
+/parcours/etape-00-outils/gdb/chercheur
+/parcours/etape-02-observer/cible
+
+# Sorties et éditeur
+/parcours/etape-02-observer/trace
+.vscode/

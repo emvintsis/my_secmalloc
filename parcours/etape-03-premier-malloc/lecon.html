@@ -1,0 +1,301 @@
+<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Étape 3 : ton premier malloc</title>
+<style>
+@page { size: A4; margin: 17mm 16mm; }
+body { font: 10pt/1.5 "Noto Sans", sans-serif; color: #1c2226; margin: 0; }
+h1 { font-size: 20pt; line-height: 1.2; margin: 0 0 4px; }
+h2 { font-size: 13.5pt; color: #0b6b5b; margin: 24px 0 8px; }
+h3 { font-size: 11pt; margin: 18px 0 6px; }
+h1, h2, h3 { break-after: avoid; }
+p, ul, ol { margin: 8px 0; orphans: 3; widows: 3; }
+.info { color: #5d676d; margin-top: 0; }
+code, pre { font-family: "Noto Sans Mono", monospace; font-size: 8.5pt; }
+code { background: #edf1f1; border-radius: 3px; padding: 1px 4px; white-space: nowrap; }
+pre { background: #f4f6f7; border: 1px solid #d5dbdd; border-radius: 4px; padding: 9px 11px; line-height: 1.5; margin: 8px 0; tab-size: 8; break-inside: avoid; }
+pre i { font-style: normal; color: #0b6b5b; }
+table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+th, td { border: 1px solid #cfd6d8; padding: 5px 8px; text-align: left; vertical-align: top; }
+th { background: #edf1f1; }
+table, tr, .cadre { break-inside: avoid; }
+.cadre { border: 1.3px solid #0b6b5b; border-radius: 5px; padding: 8px 11px; margin: 10px 0; }
+.cadre p { margin: 5px 0; }
+.intro { break-after: avoid; }
+.mem { display: flex; margin: 8px 0 2px; break-inside: avoid; }
+.mem div { border: 1px solid #5d676d; margin-right: -1px; padding: 5px 4px; text-align: center; font-size: 8.5pt; line-height: 1.35; }
+.occ { background: #f3cfa8; } .lib { background: #d3ebe3; } .per { background: repeating-linear-gradient(45deg,#fff,#fff 3px,#ddd 3px,#ddd 5px); }
+.leg { color: #5d676d; font-size: 8.5pt; margin: 2px 0 10px; }
+.l { background: #d3ebe3; } .o { background: #f3cfa8; }
+</style></head><body>
+<h1>Étape 3 : ton premier malloc</h1>
+<p class="info">Code à écrire dans <code>secmalloc/my_secmalloc/</code>. Les parties 1 à 4 se lisent avec une feuille et un crayon, sans coder.</p>
+
+<h2>1. Que fait malloc ?</h2>
+<p>Un programme dit : « il me faut 20 octets ». <code>malloc</code> répond par une <b>adresse</b> : « prends ceux qui commencent ici ». C'est tout. Il ne crée pas de mémoire : il choisit un emplacement dans une grande zone déjà obtenue, et retient qu'il est pris.</p>
+<p>Imagine une longue étagère et un employé avec un carnet :</p>
+<table>
+<tr><th style="width:28%">Dans l'image</th><th style="width:27%">Dans ton projet</th><th>Rôle</th></tr>
+<tr><td>L'étagère</td><td>le <b>pool de data</b></td><td>Une grande zone obtenue par un <code>mmap</code>. Le programme y range ses données.</td></tr>
+<tr><td>Le carnet</td><td>le <b>pool de méta-informations</b></td><td>Une autre zone, obtenue par un second <code>mmap</code>. Toi seul y écris.</td></tr>
+<tr><td>Une ligne du carnet</td><td>un <b>descripteur</b></td><td>« À tel endroit, il y a un bloc de telle taille, libre ou occupé. »</td></tr>
+<tr><td>L'employé</td><td><code>my_malloc</code></td><td>Cherche une place libre dans le carnet, la note occupée, et donne son adresse.</td></tr>
+</table>
+
+<h3>Tu en as déjà écrit la moitié</h3>
+<p>À l'étape 1, <code>arene_prendre</code> distribuait déjà des morceaux d'une zone <code>mmap</code>. Mais l'arène ne retient qu'un nombre, <code>utilise</code>. Après trois demandes, elle sait que 192 octets sont pris, sans savoir où commence chaque bloc ni quelle est sa taille.</p>
+<p>Si le programme rend le bloc du milieu, l'arène ne peut donc pas le redonner. <b>Pour pouvoir rendre un bloc, il faut se souvenir de chaque bloc.</b> C'est la seule raison d'être des descripteurs.</p>
+<table>
+<tr><th></th><th>Ton arène</th><th>Ton malloc</th></tr>
+<tr><td>Zone de données</td><td>un <code>mmap</code></td><td>un <code>mmap</code></td></tr>
+<tr><td>Ce qu'on retient</td><td>un compteur</td><td>un descripteur par bloc</td></tr>
+<tr><td>Où placer un bloc</td><td>toujours à la fin</td><td>dans la première place libre assez grande</td></tr>
+<tr><td>Rendre un seul bloc</td><td>impossible</td><td>possible (étape 4)</td></tr>
+</table>
+
+<h3>Pourquoi un carnet séparé ?</h3>
+<p>On pourrait écrire la taille de chaque bloc juste avant ses données. Mais un programme qui déborde d'un bloc écraserait alors la taille du suivant, et un attaquant pourrait tromper l'allocateur. Avec deux zones distinctes, un petit débordement abîme des données, pas ton carnet.</p>
+
+<h2>2. Une ligne du carnet</h2>
+<p>Un descripteur contient quatre informations :</p>
+<table>
+<tr><th style="width:18%">Champ</th><th>Signification</th><th style="width:27%">Pour <code>my_malloc(20)</code></th></tr>
+<tr><td><code>ptr</code></td><td>Où commence le bloc</td><td>le début de l'étagère</td></tr>
+<tr><td><code>demandee</code></td><td>Ce que le programme a demandé</td><td>20</td></tr>
+<tr><td><code>capacite</code></td><td>La place réellement réservée, toujours un multiple de 16</td><td>32</td></tr>
+<tr><td><code>etat</code></td><td>Libre ou occupé</td><td>occupé</td></tr>
+</table>
+<p class="intro"><b>Pourquoi 32 et pas 20 ?</b> Chaque bloc doit commencer à un multiple de 16. Si toutes les capacités sont des multiples de 16, le bloc suivant est aligné automatiquement. Les 12 octets restants sont perdus :</p>
+<div class="mem"><div class="occ" style="width:50%">20 octets demandés</div><div class="per" style="width:30%">12 perdus</div><div class="lib" style="width:20%">bloc suivant</div></div>
+<p class="leg">Positions : 0, 20, puis 32.</p>
+<p>On garde les deux tailles, car à l'étape 5 il faudra savoir où finit exactement ce que le programme avait le droit d'écrire.</p>
+
+<h2>3. Trois malloc, pas à pas</h2>
+<p>L'étagère fait 65536 octets (64 Kio). « Position » veut dire : distance depuis le début de l'étagère. Suis chaque étape sur ta feuille.</p>
+
+<h3>Au départ</h3>
+<p class="intro">Personne n'a rien pris. L'étagère n'est pas « vide de blocs » : elle contient <b>un seul bloc libre, qui prend toute la place</b>.</p>
+<div class="mem"><div class="lib" style="width:100%">bloc 0, libre, 65536</div></div>
+<table><tr><th>Ligne</th><th>Position</th><th>Capacité</th><th>Demandée</th><th>État</th></tr>
+<tr class="l"><td>0</td><td>0</td><td>65536</td><td>0</td><td>libre</td></tr></table>
+
+<h3>my_malloc(20)</h3>
+<ol>
+<li><b>Arrondir</b> : 20 devient 32.</li>
+<li><b>Chercher</b> : la ligne 0 est libre et 65536 suffit. On la prend.</li>
+<li><b>Découper</b> : elle est bien trop grande. On garde les 32 premiers octets, et le reste (65536 − 32 = 65504) devient un nouveau bloc libre, donc une nouvelle ligne.</li>
+<li><b>Marquer</b> la ligne 0 occupée, et <b>renvoyer</b> son adresse.</li>
+</ol>
+<div class="mem"><div class="occ" style="width:20%">0<br>occupé, 32</div><div class="lib" style="width:80%">1<br>libre, 65504</div></div>
+<table><tr><th>Ligne</th><th>Position</th><th>Capacité</th><th>Demandée</th><th>État</th></tr>
+<tr class="o"><td>0</td><td>0</td><td>32</td><td>20</td><td>occupé</td></tr>
+<tr class="l"><td>1</td><td>32</td><td>65504</td><td>0</td><td>libre</td></tr></table>
+
+<h3>my_malloc(48)</h3>
+<p>48 est déjà un multiple de 16. La ligne 0 est occupée, donc on passe. La ligne 1 convient : on la découpe en 48 et 65504 − 48 = 65456.</p>
+<table><tr><th>Ligne</th><th>Position</th><th>Capacité</th><th>Demandée</th><th>État</th></tr>
+<tr class="o"><td>0</td><td>0</td><td>32</td><td>20</td><td>occupé</td></tr>
+<tr class="o"><td>1</td><td>32</td><td>48</td><td>48</td><td>occupé</td></tr>
+<tr class="l"><td>2</td><td>80</td><td>65456</td><td>0</td><td>libre</td></tr></table>
+
+<h3>my_malloc(100)</h3>
+<p>100 devient 112. On découpe la ligne 2 en 112 et 65456 − 112 = 65344.</p>
+<div class="mem"><div class="occ" style="width:15%">0<br>32</div><div class="occ" style="width:19%">1<br>48</div><div class="occ" style="width:26%">2<br>112</div><div class="lib" style="width:40%">3<br>libre, 65344</div></div>
+<table><tr><th>Ligne</th><th>Position</th><th>Capacité</th><th>Demandée</th><th>État</th></tr>
+<tr class="o"><td>0</td><td>0</td><td>32</td><td>20</td><td>occupé</td></tr>
+<tr class="o"><td>1</td><td>32</td><td>48</td><td>48</td><td>occupé</td></tr>
+<tr class="o"><td>2</td><td>80</td><td>112</td><td>100</td><td>occupé</td></tr>
+<tr class="l"><td>3</td><td>192</td><td>65344</td><td>0</td><td>libre</td></tr></table>
+
+<h3>Ce qui reste toujours vrai</h3>
+<ol>
+<li>Les lignes sont dans l'ordre des positions.</li>
+<li>Chaque bloc commence là où le précédent finit : 0 + 32 = 32, puis 32 + 48 = 80, puis 80 + 112 = 192.</li>
+<li>La somme des capacités vaut toujours 65536.</li>
+</ol>
+<p>Ces règles s'appellent des <b>invariants</b>. Si l'une d'elles devient fausse, tu as un bug : c'est la première chose à regarder.</p>
+
+<h2>4. À toi, sur papier</h2>
+<div class="cadre">
+<p><b>Exercice 1.</b> Pars du dernier tableau. Suppose que le programme a rendu le bloc 1 : sa ligne est redevenue <b>libre</b>, le reste n'a pas changé.</p>
+<p>a) Le programme appelle <code>my_malloc(10)</code>. Quelle ligne est choisie ? Dessine le nouveau tableau.</p>
+<p>b) Il appelle ensuite <code>my_malloc(40)</code>. Quelle position obtient-il ? Pourquoi pas la place libre qui reste au début ?</p>
+<p>c) Vérifie que la somme fait toujours 65536.</p>
+<p>Les réponses sont en dernière page. Ne code pas avant d'avoir trouvé : le code ne fait que recopier ces gestes.</p>
+</div>
+
+<h2>5. Les outils de C nécessaires</h2>
+<p>Les exemples portent sur un autre sujet : une file d'attente de clients.</p>
+<h3>Un tableau de structures dans une zone mmap</h3>
+<p><code>mmap</code> renvoie une adresse sans type. En la rangeant dans un <code>client_t *</code>, tu dis au compilateur de lire la zone comme un tableau de clients :</p>
+<pre>typedef struct { int numero; int age; } client_t;
+
+static client_t *g_file = NULL;  <i>/* l'adresse du tableau */</i>
+static size_t g_nb = 0;          <i>/* nombre de cases vraiment utilisées */</i>
+
+void *zone = mmap(NULL, 4096, PROT_READ | PROT_WRITE,
+                  MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+if (zone == MAP_FAILED)
+{
+    return false;
+}
+g_file = zone;
+g_file[0].numero = 7;            <i>/* première case */</i>
+g_file[0].age = 30;
+g_nb = 1;</pre>
+<ul>
+<li><code>static</code> devant une variable globale : elle n'est visible que dans ce fichier <code>.c</code>. Elle garde sa valeur d'un appel à l'autre, comme le carnet entre deux <code>malloc</code>.</li>
+<li>La zone peut contenir <code>4096 / sizeof(client_t)</code> clients, mais seuls les <code>g_nb</code> premiers existent. Tout parcours s'arrête à <code>g_nb</code>.</li>
+</ul>
+
+<h3>Insérer au milieu avec memmove</h3>
+<p class="intro">Pour insérer un client à la case <code>pos</code>, il faut d'abord décaler tous les suivants d'une case vers la droite :</p>
+<pre>avant    :  [A][B][C][D]        g_nb = 4, on insère X en pos = 1
+décalage :  [A][B][B][C][D]     B, C et D ont été copiés plus loin
+écriture :  [A][X][B][C][D]     g_nb = 5</pre>
+<pre>memmove(&amp;g_file[pos + 1],                   <i>/* vers où  */</i>
+        &amp;g_file[pos],                       <i>/* depuis où */</i>
+        (g_nb - pos) * sizeof(client_t));   <i>/* combien d'OCTETS */</i>
+g_file[pos] = x;
+g_nb++;</pre>
+<p>Ici, 4 − 1 = 3 clients sont décalés. On utilise <code>memmove</code> et pas <code>memcpy</code>, car la zone de départ et celle d'arrivée se chevauchent.</p>
+<div class="cadre"><b>Piège.</b> La taille est en octets, pas en nombre de cases. Oublier <code>sizeof</code> ne provoque aucune erreur de compilation, mais la fin du tableau devient illisible.</div>
+
+<h3>Avancer dans l'étagère</h3>
+<p>Si <code>p</code> est un <code>unsigned char *</code>, <code>p + 32</code> avance de 32 octets, car un <code>unsigned char</code> fait 1 octet. C'est pourquoi <code>ptr</code> a ce type dans le descripteur.</p>
+
+<h2>6. Coder, une fonction à la fois</h2>
+<p class="intro"><code>my_malloc</code> ne fait qu'appeler quatre petites fonctions. Tu les écris et les testes séparément :</p>
+<pre>my_malloc(20)
+   ├── my_arrondir_16(20)        →  32
+   ├── my_init()                 →  crée les deux pools, au premier appel seulement
+   ├── my_chercher_libre(32)     →  numéro de ligne, ou MY_AUCUN
+   ├── my_decouper(ligne, 32)    →  garde 32 octets, crée une ligne pour le reste
+   └── marque la ligne occupée, renvoie son ptr</pre>
+
+<h3>Préparation : à recopier</h3>
+<p class="intro">Dans <code>include/my_secmalloc.private.h</code>, sous l'<code>#include</code> existant. Le préfixe <code>my_</code> est autorisé par le sujet, et permet à tes tests d'appeler ces fonctions.</p>
+<pre>#include &lt;stdbool.h&gt;
+#include &lt;stdint.h&gt;
+
+#define MY_TAILLE_DATA ((size_t) 65536)
+#define MY_TAILLE_META ((size_t) 4096)
+#define MY_AUCUN SIZE_MAX   <i>/* « aucune ligne ne convient » */</i>
+
+typedef enum
+{
+    MY_LIBRE,
+    MY_OCCUPE
+} my_etat_t;
+
+typedef struct
+{
+    unsigned char *ptr;
+    size_t capacite;
+    size_t demandee;
+    my_etat_t etat;
+} my_desc_t;
+
+size_t my_arrondir_16(size_t n);
+bool my_init(void);
+size_t my_chercher_libre(size_t capacite);
+bool my_decouper(size_t i, size_t capacite);
+void my_afficher_blocs(void);</pre>
+<p class="intro">Dans <code>src/my_secmalloc.c</code>, sous les <code>#include</code>. <code>my_afficher_blocs</code> imprime ton carnet : appelle-la dès que tu as un doute, et compare avec ton dessin.</p>
+<pre>static unsigned char *g_data = NULL;  <i>/* l'étagère */</i>
+static my_desc_t *g_meta = NULL;      <i>/* le carnet */</i>
+static size_t g_nb = 0;               <i>/* nombre de lignes utilisées */</i>
+
+void my_afficher_blocs(void)
+{
+    for (size_t i = 0; i &lt; g_nb; i++)
+    {
+        printf("bloc %zu : position %zu, capacite %zu, demandee %zu, %s\n",
+               i, (size_t) (g_meta[i].ptr - g_data),
+               g_meta[i].capacite, g_meta[i].demandee,
+               g_meta[i].etat == MY_LIBRE ? "libre" : "occupe");
+    }
+}</pre>
+<p>À retirer avant l'étape 9 : <code>printf</code> peut appeler <code>malloc</code>, comme tu l'as vu à l'étape 2.</p>
+<p>Pour chaque fonction ci-dessous : ajoute son test dans <code>my_secmalloc/test/test.c</code>, puis écris la fonction, puis lance <code>make clean test</code>. Le <code>clean</code> est nécessaire, car ce Makefile ne surveille pas les <code>.h</code>. N'ajoute pas tous les tests d'un coup : sans la fonction, le programme ne se lie pas.</p>
+
+<h3>Fonction 1 : my_arrondir_16</h3>
+<p>Le multiple de 16 supérieur, ou 0 si le résultat ne tient pas dans un <code>size_t</code>.</p>
+<pre>Test(arrondir, multiples_de_16)
+{
+    cr_assert_eq(my_arrondir_16(0), 0);
+    cr_assert_eq(my_arrondir_16(1), 16);
+    cr_assert_eq(my_arrondir_16(16), 16);
+    cr_assert_eq(my_arrondir_16(17), 32);
+    cr_assert_eq(my_arrondir_16(SIZE_MAX), 0);
+}</pre>
+<p><b>Indice.</b> C'est ton <code>arrondir_page</code> de l'étape 1, avec 16 à la place de 4096.</p>
+
+<h3>Fonction 2 : my_init</h3>
+<p>Crée les deux pools et la ligne 0 du tableau « Au départ ». Renvoie <code>true</code> si tout est prêt. Aux appels suivants, elle ne refait rien.</p>
+<p>Son test a besoin de la fonction 3 : écris les deux, puis lance-le.</p>
+<p><b>Indices.</b> Comment savoir si c'est le premier appel ? Regarde la valeur initiale de <code>g_meta</code>. Et si le second <code>mmap</code> échoue, que faire du premier ?</p>
+
+<h3>Fonction 3 : my_chercher_libre</h3>
+<p>Renvoie le numéro de la première ligne libre dont la capacité suffit, sinon <code>MY_AUCUN</code>. Elle ne modifie rien.</p>
+<pre>Test(init, un_seul_bloc_libre_au_depart)
+{
+    cr_assert(my_init());
+    cr_assert_eq(my_chercher_libre(16), 0);
+    cr_assert_eq(my_chercher_libre(MY_TAILLE_DATA), 0);
+    cr_assert_eq(my_chercher_libre(MY_TAILLE_DATA + 16), MY_AUCUN);
+}</pre>
+<p><b>Indice.</b> C'est la même boucle que <code>chercher</code> dans <code>gdb/chercheur.c</code> (étape 0), avec deux conditions au lieu d'une.</p>
+
+<h3>Fonction 4 : my_decouper</h3>
+<p>La plus délicate. Elle réduit la ligne <code>i</code> à <code>capacite</code> octets, et insère juste après une ligne libre pour le reste. Elle ne marque pas la ligne <code>i</code> occupée : c'est le travail de <code>my_malloc</code>.</p>
+<table>
+<tr><th style="width:40%">Situation</th><th>À faire</th></tr>
+<tr><td>Le bloc a déjà la bonne capacité</td><td>Rien à découper : renvoyer <code>true</code>.</td></tr>
+<tr><td>Le carnet est plein</td><td>Renvoyer <code>false</code>, <b>sans rien avoir modifié</b>.</td></tr>
+<tr><td>Sinon</td><td>Décaler les lignes suivantes, remplir la ligne <code>i + 1</code>, réduire la ligne <code>i</code>, augmenter <code>g_nb</code>.</td></tr>
+</table>
+<pre>Test(decouper, cree_un_second_bloc)
+{
+    cr_assert(my_init());
+    cr_assert(my_decouper(0, 32));
+    cr_assert_eq(my_chercher_libre(32), 0);
+    cr_assert_eq(my_chercher_libre(48), 1);
+    cr_assert_eq(my_chercher_libre(MY_TAILLE_DATA - 32), 1);
+    cr_assert_eq(my_chercher_libre(MY_TAILLE_DATA), MY_AUCUN);
+}
+
+Test(decouper, insere_au_milieu)
+{
+    cr_assert(my_init());
+    cr_assert(my_decouper(0, 64));   <i>/* [64][reste]      */</i>
+    cr_assert(my_decouper(0, 16));   <i>/* [16][48][reste]  */</i>
+    cr_assert_eq(my_chercher_libre(16), 0);
+    cr_assert_eq(my_chercher_libre(48), 1);
+    cr_assert_eq(my_chercher_libre(64), 2);
+}</pre>
+<p><b>Indices.</b> Reprends l'insertion de la partie 5 : que vaut <code>pos</code> ici ? Calcule ensuite la capacité du reste <b>avant</b> de modifier celle de la ligne <code>i</code>. Enfin, combien de descripteurs tiennent dans <code>MY_TAILLE_META</code> octets ?</p>
+
+<h3>Fonction 5 : my_malloc</h3>
+<p>Assemble les quatre autres, dans l'ordre du schéma. Si l'une échoue : <code>errno = ENOMEM</code> (<code>&lt;errno.h&gt;</code>), puis <code>return NULL</code>.</p>
+<pre>Test(malloc, les_blocs_se_suivent)
+{
+    unsigned char *a = my_malloc(20);
+    unsigned char *b = my_malloc(48);
+    unsigned char *c = my_malloc(100);
+    my_afficher_blocs();             <i>/* doit donner le tableau de la partie 3 */</i>
+    cr_assert_not_null(a);
+    cr_assert_eq(b - a, 32);
+    cr_assert_eq(c - b, 48);
+}</pre>
+<p><b>Cas particulier.</b> <code>my_malloc(0)</code> doit donner un pointeur différent à chaque appel. Un bloc de capacité 0 ne convient donc pas : quelle est la plus petite capacité utile ?</p>
+<p>Quand tout passe, lance <code>parcours/etape-03-premier-malloc/verifier.sh</code>. Si le carnet ou l'étagère est plein, renvoyer <code>NULL</code> est normal : on les agrandira à l'étape 6.</p>
+
+<h2 style="break-before: page; margin-top: 0">Réponses de l'exercice 1</h2>
+<p><b>a)</b> La ligne 1 : c'est la première ligne libre, et 48 suffit pour 16. Elle est découpée en 16 et 32. Le nouveau bloc libre s'insère <b>au milieu</b> du tableau, et les deux dernières lignes descendent d'une case. C'est exactement le rôle de <code>memmove</code>.</p>
+<table><tr><th>Ligne</th><th>Position</th><th>Capacité</th><th>Demandée</th><th>État</th></tr>
+<tr class="o"><td>0</td><td>0</td><td>32</td><td>20</td><td>occupé</td></tr>
+<tr class="o"><td>1</td><td>32</td><td>16</td><td>10</td><td>occupé</td></tr>
+<tr class="l"><td>2</td><td>48</td><td>32</td><td>0</td><td>libre</td></tr>
+<tr class="o"><td>3</td><td>80</td><td>112</td><td>100</td><td>occupé</td></tr>
+<tr class="l"><td>4</td><td>192</td><td>65344</td><td>0</td><td>libre</td></tr></table>
+<p><b>b)</b> Position 192. 40 devient 48, et la place libre de la ligne 2 ne fait que 32 octets. La recherche continue donc jusqu'à la ligne 4, découpée en 48 et 65296.</p>
+<p><b>c)</b> 32 + 16 + 32 + 112 + 48 + 65296 = 65536.</p>
+</body></html>
